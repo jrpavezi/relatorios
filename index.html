@@ -738,7 +738,7 @@ function renderCfg() {
   <label class="f">Código de acesso do consultor</label><input class="t" data-g="cloudCode" type="password" autocomplete="off" autocapitalize="characters" value="${esc(CFG.cloudCode || "")}" placeholder="Ex.: IURI-XXXXXX">
   <button class="btn sm" data-a="nteste" style="margin-top:8px;width:100%">Testar conexão</button></div>
   <h2>Transcrição e montagem automática</h2>
-  <div class="card"><p class="note">As chaves ficam só neste celular. Sem elas o app grava normalmente e oferece “Copiar texto para o Claude”.</p>
+  <div class="card"><p class="note">Com o Drive ligado, a transcrição e a montagem usam as chaves guardadas no porteiro do José, e não precisa colar nada aqui. Só preencha se quiser usar chaves próprias neste celular.</p>
   <label class="f">Chave da OpenAI (transcrição dos áudios)</label><input class="t" data-g="kOpenai" type="password" autocomplete="off" value="${esc(CFG.kOpenai || "")}" placeholder="sk-...">
   <label class="f">Chave da Anthropic (Claude monta o relatório)</label><input class="t" data-g="kClaude" type="password" autocomplete="off" value="${esc(CFG.kClaude || "")}" placeholder="sk-ant-...">
   <details style="margin-top:8px"><summary class="note">Modelos (só mexer se der erro)</summary>
@@ -784,7 +784,7 @@ function itemHtml(b, i, it, n) {
 }
 function renderEdit() {
   const V = cur, fz = FAZ.map(f => `<option value="${esc(f.f)}">`).join(""), cat = catAll();
-  $("main").innerHTML = `${CFG.kClaude && CFG.kOpenai ? `<button class="btn" data-a="voz" style="margin-bottom:10px">🎙 Corrigir falando</button>` : ""}<datalist id="dlFaz">${fz}</datalist><datalist id="dlProd">${Object.keys(cat).sort().map(k => `<option value="${esc(k)}">`).join("")}</datalist>
+  $("main").innerHTML = `${podeIA() ? `<button class="btn" data-a="voz" style="margin-bottom:10px">🎙 Corrigir falando</button>` : ""}<datalist id="dlFaz">${fz}</datalist><datalist id="dlProd">${Object.keys(cat).sort().map(k => `<option value="${esc(k)}">`).join("")}</datalist>
   <div class="card"><div class="g2"><div><label class="f">Produtor / grupo</label>${inp("produtor", V.produtor, "Ex.: SF Agro")}</div><div><label class="f">Fazenda</label>${inp("fazenda", V.fazenda, "Ex.: Santa Délia", `list="dlFaz" data-rr="1"`)}</div></div>
   <div class="g2"><div><label class="f">Data da visita</label><input class="t" type="date" data-p="data" value="${esc(V.data)}"></div><div><label class="f">Título</label>${inp("titulo", V.titulo, "RELATÓRIO DE VISITA TÉCNICA")}</div></div>
   <label class="f">Consultor</label><select class="t" data-p="cons" data-rr="1">${CFG.cons.map(c => `<option value="${c.id}" ${c.id === V.cons ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></div>
@@ -912,6 +912,7 @@ $("whoList").addEventListener("click", e => { const t = e.target.closest("[data-
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && !window.claude) navigator.serviceWorker.register("sw.js").catch(() => { });
 
 
+const podeIA = () => !!((CFG.kOpenai || nuvemOk()) && (CFG.kClaude || nuvemOk()));
 /* ================= CAMINHAMENTO: grava falando, transcreve e monta o relatório ================= */
 let SES = [], SS = null, REC = null, GPS = { watch: null, pos: null, auto: true }, WL = null;
 async function loadSes() { try { SES = (await DB.all("s")) || [] } catch (e) { SES = [] } SES.sort((a, b) => (b.upd || 0) - (a.upd || 0)) }
@@ -967,7 +968,7 @@ async function renderCam() {
   const s = SS, cons = consOf(s.cons), byT = {};
   s.recs.forEach((r, k) => (byT[r.tal || ""] = byT[r.tal || ""] || []).push([r, k]));
   const fotosOf = t => s.fotos.filter(f => (f.tal || "") === t);
-  const ok = !!CFG.kOpenai, okC = !!CFG.kClaude, pend = s.recs.filter(r => !r.tx).length;
+  const pend = s.recs.filter(r => !r.tx).length;
   $("main").innerHTML = `<datalist id="dlFaz">${FAZ.map(f => `<option value="${esc(f.f)}">`).join("")}</datalist>
   <div class="card"><div class="g2"><div><label class="f">Fazenda</label><input class="t" id="cFaz" list="dlFaz" value="${esc(s.fazenda)}" placeholder="Escolha"></div><div><label class="f">Produtor / grupo</label><input class="t" id="cProd" value="${esc(s.produtor)}"></div></div>
   <div class="g2"><div><label class="f">Data</label><input class="t" type="date" id="cData" value="${esc(s.data)}"></div><div><label class="f">Consultor</label><select class="t" id="cCons">${CFG.cons.map(c => `<option value="${c.id}" ${c.id === s.cons ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></div></div></div>
@@ -982,7 +983,7 @@ async function renderCam() {
   <div class="card stack">
     ${s.visit ? `<button class="btn pri" data-a="abrir" data-id="${s.visit}">Abrir relatório montado</button>` : ""}
     <button class="btn ${s.visit ? "" : "pri"}" data-a="montar" ${s.recs.length ? "" : "disabled"}>${s.visit ? "Montar de novo" : "Transcrever e montar relatório"}</button>
-    <p class="note">${!ok || !okC ? "Para fazer sozinho, cadastre as chaves em Configurações. " : ""}Precisa de internet. ${pend ? pend + " áudio(s) para transcrever." : s.recs.length ? "Todos os áudios transcritos." : ""}</p>
+    <p class="note">${podeIA() ? "" : "Para transcrever, ligue o app ao Drive em Configurações. "}Precisa de internet. ${pend ? pend + " áudio(s) para transcrever." : s.recs.length ? "Todos os áudios transcritos." : ""}</p>
     <button class="btn" data-a="copiar" ${s.recs.some(r => r.tx) ? "" : "disabled"}>Copiar texto para o Claude</button>
   </div>
   <p class="note" id="prog"></p>`;
@@ -1017,6 +1018,7 @@ document.addEventListener("click", async e => {
 /* ---------- transcrição (OpenAI) ---------- */
 const vocab = () => Object.keys(catAll()).slice(0, 60).join(", ");
 async function transcrever(blob, type) {
+  if (!CFG.kOpenai && nuvemOk()) { const ext0 = /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : "webm"; const j = await cloud("transcrever", { dados: b64(new Uint8Array(await blob.arrayBuffer())), tipo: type, ext: ext0, modelo: (CFG.mTx || "gpt-transcribe").trim(), prompt: "Recomendação agronômica em português, caminhamento em talhões de soja e milho. Produtos: " + vocab() + "." }); return j.texto || "" }
   const ext = /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : "webm";
   const go = async model => { const fd = new FormData(); fd.append("file", new File([blob], "audio." + ext, { type })); fd.append("model", model);
     if (model === "whisper-1" || /4o/.test(model)) fd.append("language", "pt");
@@ -1034,6 +1036,8 @@ const REGRAS_ = () => `Regras do relatório da Apoio:
 - Nomes de produtos conhecidos (use esta grafia): ${Object.entries(catAll()).map(([k, v]) => k + " (" + v[0] + ")").join("; ")}.
 - Unidades de dose permitidas em "un": ${UNITS.join(" | ")}. "dose" é só o número com vírgula decimal (ex.: "800", "1,5"). Óleo "1%" ou "1 litro a cada 100 litros" = dose "1", un "% da calda". Ajuste Herb "40 ml a cada 100 litros" = dose "40", un "mL/100 L". "compl" é um complemento opcional da dose (ex.: "(1 L/100 L de água)").
 - Não invente dose: se não foi dita ou ficou confusa, deixe "dose": "" e marque o item com "mark": true (sai em amarelo "a confirmar").
+- IGNORE totalmente falas que não sejam técnicas da visita (conversas pessoais, família, religião, política, brincadeiras, palavrões, ligações): não coloque nada disso no relatório.
+- Seja conciso: textos curtos e objetivos. Use apóstrofo em vez de aspas dentro dos textos.
 - Escreva em português formal de relatório técnico, frases curtas, sem repetir o que foi falado à toa, sem perder nenhuma informação técnica (pragas, plantas daninhas, estádio, umidade, população, falhas, orientações). Corrija erros evidentes de transcrição.
 - Agrupe talhões que receberam exatamente o mesmo manejo numa seção só (título "Talhões 09 e 10"). Cada seção tem "talhoes": lista dos talhões dela (como o usuário chama, ex. "09").
 - A primeira seção pode ser geral (ex.: "Cultivares" ou "Observações gerais") com o que não é de um talhão; se não houver nada geral, não crie.`;
@@ -1043,12 +1047,32 @@ const FORMATO = `Responda SOMENTE com um JSON válido, sem texto antes ou depois
  {"t":"apl","rot":"Aplicação imediata","txt":"explicação curta opcional","mark":false,"operacao":"Dessecação","prods":[{"classe":"HERBICIDA","nome":"GLUFOSINATO WG","dose":"800","un":"g/ha","compl":""}]},
  {"t":"obs","rot":"Terrador","txt":"observação em marcador","mark":false}]}]}
 Tipos de item: "txt" (parágrafo, "rot" é um começo em negrito opcional), "apl" (aplicação com tabela de produtos), "obs" (marcador/observação).`;
-async function claude(system, user) {
+/* lê o JSON da resposta mesmo se vier cortado ou com vírgula sobrando */
+function lerJSON(txt) {
+  let s = String(txt || ""); const i = s.indexOf("{"); if (i < 0) throw new Error("resposta sem JSON"); s = s.slice(i).replace(/```\s*$/, "");
+  try { return JSON.parse(s.slice(0, s.lastIndexOf("}") + 1)) } catch (e) { }
+  let out = "", st = [], str = false, esc = false;
+  for (const ch of s) { out += ch; if (str) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') str = false; continue }
+    if (ch === '"') str = true; else if (ch === "{" || ch === "[") st.push(ch); else if (ch === "}" || ch === "]") st.pop() }
+  if (str) out += '"';
+  out = out.replace(/,\s*$/, "").replace(/:\s*$/, ': ""');
+  while (st.length) { out = out.replace(/,\s*$/, ""); out += st.pop() === "{" ? "}" : "]" }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+}
+async function claudeTexto(system, user) {
+  if (!CFG.kClaude && nuvemOk()) { const j = await cloud("claude", { system, user, modelo: (CFG.mCl || "claude-sonnet-5-5").trim() }); return String(j.texto || "") }
   const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-api-key": CFG.kClaude.trim(), "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-    body: JSON.stringify({ model: (CFG.mCl || "claude-sonnet-5-5").trim(), max_tokens: 12000, system, messages: [{ role: "user", content: user }] }) });
+    body: JSON.stringify({ model: (CFG.mCl || "claude-sonnet-5-5").trim(), max_tokens: 16000, system, messages: [{ role: "user", content: user }] }) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.error && j.error.message) || "HTTP " + r.status);
-  const txt = (j.content || []).filter(c => c.type === "text").map(c => c.text).join(""); const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error("resposta sem JSON");
-  return JSON.parse(m[0]);
+  return (j.content || []).filter(c => c.type === "text").map(c => c.text).join("");
+}
+async function claude(system, user) {
+  const t1 = await claudeTexto(system, user);
+  try { return lerJSON(t1) } catch (e1) {
+    prog("Ajustando a resposta…");
+    const t2 = await claudeTexto(system + "\nIMPORTANTE: responda com JSON VÁLIDO e COMPACTO (textos curtos, sem quebras de linha dentro dos textos, aspas internas trocadas por apóstrofo).", user + "\n\n(A tentativa anterior veio com JSON inválido ou cortado. Refaça mais curto.)");
+    return lerJSON(t2);
+  }
 }
 function falas(s) { const g = {}; s.recs.forEach(r => { if (r.tx) (g[r.tal || ""] = g[r.tal || ""] || []).push(r.tx.trim()) }); return Object.entries(g).map(([t, xs]) => `### ${t ? "Talhão " + t : "Geral (sem talhão definido)"}\n` + xs.join("\n")).join("\n\n") }
 function talhoesTxt(f) { return f ? "Talhões da fazenda (nome: área em ha): " + f.t.map(t => `${t.t}: ${fmtN(t.ha, 1)}`).join("; ") : "" }
@@ -1074,7 +1098,7 @@ function montarVisita(s, J, keepId) {
 function prog(m) { const e = $("prog"); if (e) e.textContent = m }
 async function montar() {
   const s = SS; if (!navigator.onLine) return toast("Sem internet agora. Os áudios ficam guardados; tente quando tiver sinal.");
-  if (!CFG.kOpenai || !CFG.kClaude) { toast("Cadastre as chaves em Configurações (ou use “Copiar texto para o Claude”)."); return }
+  if (!podeIA()) { toast("Ligue o app ao Drive em Configurações para transcrever (ou use “Copiar texto para o Claude”)."); return }
   try {
     for (let k = 0; k < s.recs.length; k++) { const r = s.recs[k]; if (r.tx) continue; prog(`Transcrevendo áudio ${k + 1} de ${s.recs.length}…`);
       const a = await DB.get("f", r.id); if (!a) continue; r.tx = await transcrever(a.blob, r.type || a.type); await saveSes() }
@@ -1111,7 +1135,7 @@ async function corrigirVoz(btn) {
     } catch (e) { toast("Não deu certo: " + (e && e.message)); render() }
     return;
   }
-  if (!CFG.kOpenai || !CFG.kClaude) return toast("Cadastre as chaves em Configurações para corrigir por voz.");
+  if (!podeIA()) return toast("Ligue o app ao Drive em Configurações para corrigir por voz.");
   let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (e) { return toast("Libere o microfone para o app.") }
   const mime = recMime(), mr = new MediaRecorder(st, mime ? { mimeType: mime } : {}), parts = [];
   mr.ondataavailable = e => e.data && e.data.size && parts.push(e.data); CREC = { mr, st, parts, done: new Promise(r => mr.onstop = r) }; mr.start(1000);
