@@ -73,6 +73,7 @@ textarea.t{min-height:80px;resize:vertical}
 .ph figure{margin:0;position:relative}
 .ph img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block;background:#ddd}
 .ph figure button{position:absolute;top:4px;right:4px;width:32px;height:32px;border-radius:50%;border:0;background:#000a;color:#fff;font-weight:800}
+.ph select.mv{width:100%;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:4px;margin-top:3px;background:#fff}
 .ph input{width:100%;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:4px;margin-top:3px}
 .bar{position:fixed;left:0;right:0;bottom:0;z-index:15;background:#fff;border-top:1px solid var(--line);padding:8px 10px;padding-bottom:max(8px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(4,1fr);gap:6px;box-shadow:0 -2px 10px #0001}
 .bar button{min-height:52px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:14px;padding:2px}
@@ -777,7 +778,7 @@ function itemHtml(b, i, it, n) {
       <label class="f">Operação (na ficha)</label>${inp(P + ".pl.operacao", pl.operacao, it.rot || "Ex.: Dessecação")}
       <div class="calc" id="calc-${b}-${i}">${calcHtml(it)}</div>`}</div>`;
   } else if (it.t === "fot") {
-    h += `<div class="ph" data-ph="${b}-${i}">${(it.ids || []).map((id, k) => `<figure><img data-img="${id}" alt=""><button data-a="delph" data-b="${b}" data-i="${i}" data-k="${k}" aria-label="Tirar foto">✕</button><input data-leg="${b}.${i}.${id}" value="${esc((it.legs || {})[id] || "")}" placeholder="Legenda"></figure>`).join("")}</div>
+    h += `<div class="ph" data-ph="${b}-${i}">${(it.ids || []).map((id, k) => `<figure><img data-img="${id}" alt=""><button data-a="delph" data-b="${b}" data-i="${i}" data-k="${k}" aria-label="Tirar foto">✕</button><input data-leg="${b}.${i}.${id}" value="${esc((it.legs || {})[id] || "")}" placeholder="Legenda">${cur.blocos.length > 1 ? `<select class="mv" data-mv="${b}.${i}.${id}" aria-label="Mover foto"><option value="">Mover para…</option>${cur.blocos.map((B2, b2) => b2 === b ? "" : `<option value="${b2}">${esc(B2.titulo || "Seção " + (b2 + 1))}</option>`).join("")}</select>` : ""}</figure>`).join("")}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-a="cam" data-b="${b}" data-i="${i}">Tirar foto</button><button class="btn sm" data-a="gal" data-b="${b}" data-i="${i}">Da galeria</button></div>`;
   }
   return h + `</div>`;
@@ -812,7 +813,11 @@ document.addEventListener("input", e => {
   if (t.dataset.p === "fazenda" || t.dataset.p === "data") setTop();
 });
 document.addEventListener("change", e => {
-  const t = e.target; if (t.dataset.rr && t.tagName === "INPUT" && cur) { render(); return }
+  const t = e.target;
+  if (t.dataset.mv && cur) { if (t.value === "") return; const [b, i, id] = t.dataset.mv.split("."), from = cur.blocos[+b].itens[+i], to = cur.blocos[+t.value];
+    let dest = to.itens.find(x => x.t === "fot"); if (!dest) { dest = { t: "fot", ids: [], legs: {} }; to.itens.push(dest) }
+    from.ids = from.ids.filter(x => x !== id); dest.ids.push(id); if (from.legs && from.legs[id]) { (dest.legs || (dest.legs = {}))[id] = from.legs[id]; delete from.legs[id] }
+    save(); render(); toast("Foto movida para " + (to.titulo || "a seção")); return } if (t.dataset.rr && t.tagName === "INPUT" && cur) { render(); return }
   if (!t.dataset.prod || !cur) return;
   const p = getP(cur, t.dataset.p.replace(/\.nome$/, "")), c = catAll()[up(p.nome)];
   p.nome = up(p.nome); if (c) { if (!p.classe) p.classe = c[0]; if (!p.dose) p.un = c[1] } save(); render();
@@ -957,10 +962,12 @@ async function recStop() {
 let headSig = "";
 function renderCamHead(force) {
   const el = $("camHead"); if (!el || !SS) return; const f = farmOf(SS.fazenda), g = GPS.pos ? talhaoGps() : null;
+  const ae = document.activeElement; if (!force && ae && el.contains(ae) && ae.tagName === "INPUT") return;
   const sig = [SS.fazenda, SS.tal, !!REC, GPS.auto, !!GPS.pos, g].join("|"); if (!force && sig === headSig && el.firstChild) return; headSig = sig;
   el.innerHTML = `<div class="tal"><small>${REC ? "Gravando para o talhão" : "Talhão atual"}</small><b>${esc(SS.tal || "Geral (sem talhão)")}</b>
     <small>${GPS.pos ? (GPS.auto ? (g ? "pelo GPS" : g === "" ? "GPS: fora dos talhões" : "GPS ligado") : "escolhido à mão · toque em GPS para voltar") : "aguardando GPS…"}</small></div>
-    ${f ? `<div class="chips">${[`<button class="chip ${GPS.auto ? "on" : ""}" data-a="cgps">GPS</button>`, `<button class="chip ${!SS.tal ? "on" : ""}" data-a="ctal" data-t="">Geral</button>`].concat(f.t.map(t => `<button class="chip ${SS.tal === t.t ? "on" : ""}" data-a="ctal" data-t="${esc(t.t)}">${esc(t.t)}</button>`)).join("")}</div>` : `<p class="note">Escolha a fazenda acima (importada pelo KMZ) para o app achar o talhão pelo GPS.</p><div class="row"><input class="t" id="talMan" placeholder="Ou digite o talhão" value="${esc(SS.tal)}"></div>`}
+    ${f ? `<div class="chips">${[`<button class="chip ${GPS.auto ? "on" : ""}" data-a="cgps">GPS</button>`, `<button class="chip ${!SS.tal ? "on" : ""}" data-a="ctal" data-t="">Geral</button>`].concat(f.t.map(t => `<button class="chip ${SS.tal === t.t ? "on" : ""}" data-a="ctal" data-t="${esc(t.t)}">${esc(t.t)}</button>`)).join("")}</div>` : `<p class="note">Escolha a fazenda acima (importada pelo KMZ) para o app achar o talhão pelo GPS.</p>`}
+    <div class="row" style="margin-top:8px"><input class="t" id="talMan" placeholder="Ou digite o talhão (ex.: 01, 02, área nova)" value="${esc(GPS.auto ? "" : SS.tal)}" autocomplete="off" enterkeyhint="done"></div>
     <button class="recb ${REC ? "on" : ""}" data-a="rec" aria-label="${REC ? "Parar gravação" : "Gravar"}"><span>${REC ? "■" : "●"}</span><small>${REC ? `<i id="recT">0:00</i> toque para parar` : "Toque para gravar"}</small></button>
     <button class="btn" data-a="cfoto" style="margin-top:10px">📷 Foto deste talhão</button>`;
 }
@@ -995,9 +1002,11 @@ async function renderCam() {
   document.querySelectorAll("#main [data-img]").forEach(async im => { im.src = await photoUrl(im.dataset.img) });
   document.querySelectorAll("[data-tx]").forEach(t => t.addEventListener("input", () => { s.recs[+t.dataset.tx].tx = t.value; saveSes() }));
 }
-document.addEventListener("input", e => { if (e.target.id === "talMan" && SS) { SS.tal = e.target.value.trim(); GPS.auto = false; saveSes() } });
+document.addEventListener("input", e => { if (e.target.id === "talMan" && SS) { SS.tal = e.target.value.trim(); GPS.auto = false; saveSes(); const b = document.querySelector("#camHead .tal b"); if (b) b.textContent = SS.tal || "Geral (sem talhão)" } });
+document.addEventListener("change", e => { if (e.target.id === "talMan" && SS) { e.target.blur(); renderCamHead(true) } });
+document.addEventListener("keydown", e => { if (e.target.id === "talMan" && e.key === "Enter") e.target.blur() });
 const camFoto = document.createElement("input"); camFoto.type = "file"; camFoto.accept = "image/*"; camFoto.capture = "environment"; camFoto.hidden = true; document.body.appendChild(camFoto);
-camFoto.addEventListener("change", async e => { const fs = [...(e.target.files || [])]; e.target.value = ""; if (!fs.length || !SS) return; const tmp = { ids: [] }; await addPhotos(fs, tmp, true); tmp.ids.forEach(id => SS.fotos.push({ id, tal: SS.tal || "" })); await saveSes(); renderCam() });
+camFoto.addEventListener("change", async e => { const fs = [...(e.target.files || [])]; e.target.value = ""; if (!fs.length || !SS) return; const tmp = { ids: [] }; await addPhotos(fs, tmp, true); tmp.ids.forEach(id => SS.fotos.push({ id, tal: SS.tal || "", ts: Date.now() })); await saveSes(); renderCam() });
 
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-a]"); if (!t) return; const a = t.dataset.a;
@@ -1039,10 +1048,10 @@ const REGRAS_ = () => `Regras do relatório da Apoio:
 - IGNORE totalmente falas que não sejam técnicas da visita (conversas pessoais, família, religião, política, brincadeiras, palavrões, ligações): não coloque nada disso no relatório.
 - Seja conciso: textos curtos e objetivos. Use apóstrofo em vez de aspas dentro dos textos.
 - Escreva em português formal de relatório técnico, frases curtas, sem repetir o que foi falado à toa, sem perder nenhuma informação técnica (pragas, plantas daninhas, estádio, umidade, população, falhas, orientações). Corrija erros evidentes de transcrição.
-- Agrupe talhões que receberam exatamente o mesmo manejo numa seção só (título "Talhões 09 e 10"). Cada seção tem "talhoes": lista dos talhões dela (como o usuário chama, ex. "09").
+- Agrupe talhões que receberam exatamente o mesmo manejo numa seção só (título "Talhões 09 e 10"). Cada seção tem "talhoes": lista dos talhões dela (como o usuário chama, ex. "09"), e "falas": lista dos códigos [F1], [F2]... das falas usadas nela (sem colchetes). O talhão de cada fala é o que a FALA diz; o "app marcava talhão" pode estar errado.
 - A primeira seção pode ser geral (ex.: "Cultivares" ou "Observações gerais") com o que não é de um talhão; se não houver nada geral, não crie.`;
 const FORMATO = `Responda SOMENTE com um JSON válido, sem texto antes ou depois, neste formato:
-{"produtor":"","blocos":[{"titulo":"Talhões 09 e 10","talhoes":["09","10"],"itens":[
+{"produtor":"","blocos":[{"titulo":"Talhões 09 e 10","talhoes":["09","10"],"falas":["F1","F2"],"itens":[
  {"t":"txt","rot":"","txt":"parágrafo(s); use \\n para separar parágrafos","mark":false},
  {"t":"apl","rot":"Aplicação imediata","txt":"explicação curta opcional","mark":false,"operacao":"Dessecação","prods":[{"classe":"HERBICIDA","nome":"GLUFOSINATO WG","dose":"800","un":"g/ha","compl":""}]},
  {"t":"obs","rot":"Terrador","txt":"observação em marcador","mark":false}]}]}
@@ -1074,7 +1083,11 @@ async function claude(system, user) {
     return lerJSON(t2);
   }
 }
-function falas(s) { const g = {}; s.recs.forEach(r => { if (r.tx) (g[r.tal || ""] = g[r.tal || ""] || []).push(r.tx.trim()) }); return Object.entries(g).map(([t, xs]) => `### ${t ? "Talhão " + t : "Geral (sem talhão definido)"}\n` + xs.join("\n")).join("\n\n") }
+function falas(s) { return s.recs.map((r, k) => r.tx ? `[F${k + 1}] (${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${r.tal ? ", app marcava talhão " + r.tal : ""}) ${r.tx.trim()}` : "").filter(Boolean).join("\n") }
+/* hora da foto: gravada na foto ou tirada do próprio código dela */
+function fotoTs(ph) { if (ph.ts) return ph.ts; const n = parseInt(String(ph.id).replace(/^ph_/, "").slice(0, 8), 36); return isFinite(n) ? n : 0 }
+/* fala mais próxima no tempo (a que estava sendo gravada, ou a mais perto antes/depois) */
+function falaDaFoto(s, ph) { const t = fotoTs(ph); let best = -1, bd = Infinity; s.recs.forEach((r, k) => { const a = r.ts, b = r.ts + (r.dur || 0) * 1000, d = t < a ? a - t : t > b ? t - b : 0; if (d < bd) { bd = d; best = k } }); return best >= 0 ? "F" + (best + 1) : "" }
 function talhoesTxt(f) { return f ? "Talhões da fazenda (nome: área em ha): " + f.t.map(t => `${t.t}: ${fmtN(t.ha, 1)}`).join("; ") : "" }
 function montarVisita(s, J, keepId) {
   const f = farmOf(s.fazenda), norm = x => String(x || "").replace(/^(tl|talh[aã]o)\s*/i, "").trim().replace(/^0*(\d)/, (m0, d) => d), same = (a, b) => norm(a) === norm(b) || norm(a).padStart(2, "0") === norm(b).padStart(2, "0");
@@ -1087,12 +1100,12 @@ function montarVisita(s, J, keepId) {
         itens.push({ t: "apl", rot: it.rot || "", txt: it.txt || "", mark: !!it.mark, prods: (it.prods || []).map(p => ({ classe: up(p.classe), nome: up(p.nome), dose: String(p.dose == null ? "" : p.dose).replace(".", ","), un: UNITS.includes(p.un) ? p.un : "mL/ha", compl: p.compl || "" })), pl: { on: true, operacao: it.operacao || it.rot || "", area: ha ? String(Math.round(ha * 10) / 10).replace(".", ",") : "", vazao: "", tanque: "", ponta: "", talhoes: tal } }) }
       else itens.push({ t: it.t === "obs" ? "obs" : "txt", rot: it.rot || "", txt: it.txt || "", mark: !!it.mark });
     });
-    V.blocos.push({ titulo: B.titulo || (tal.length ? "Talhão " + tal.join(" e ") : "Observações gerais"), novaPagina: bi > 0, talhoes: tal, itens });
+    V.blocos.push({ titulo: B.titulo || (tal.length ? "Talhão " + tal.join(" e ") : "Observações gerais"), novaPagina: bi > 0, talhoes: tal, falas: (B.falas || []).map(x => String(x).replace(/[\[\]\s]/g, "").toUpperCase()), itens });
   });
   if (!V.blocos.length) V.blocos.push({ titulo: "Observações gerais", novaPagina: false, talhoes: [], itens: [] });
   // fotos: vão para a seção do talhão em que foram tiradas
-  const destino = tal => { if (tal) { const b = V.blocos.find(B => (B.talhoes || []).some(x => same(x, tal))); if (b) return b } return V.blocos[0] };
-  s.fotos.forEach(ph => { const B = destino(ph.tal); let it = B.itens.find(i => i.t === "fot"); if (!it) { it = { t: "fot", ids: [], legs: {} }; B.itens.push(it) } it.ids.push(ph.id) });
+  const destino = (tal, fala) => { if (fala) { const b = V.blocos.find(B => (B.falas || []).includes(fala)); if (b) return b } if (tal) { const b = V.blocos.find(B => (B.talhoes || []).some(x => same(x, tal))); if (b) return b } return V.blocos[0] };
+  s.fotos.forEach(ph => { const B = destino(ph.tal, s.recs ? falaDaFoto(s, ph) : ""); let it = B.itens.find(i => i.t === "fot"); if (!it) { it = { t: "fot", ids: [], legs: {} }; B.itens.push(it) } it.ids.push(ph.id) });
   return V;
 }
 function prog(m) { const e = $("prog"); if (e) e.textContent = m }
@@ -1105,7 +1118,7 @@ async function montar() {
     prog("O Claude está montando o relatório… (leva uns segundos)");
     const f = farmOf(s.fazenda);
     const J = await claude(`Você é o assistente do consultor agronômico ${consOf(s.cons).nome}, da ${EMPRESA[consOf(s.cons).logo]}. Você recebe as falas gravadas por ele durante o caminhamento nos talhões e monta o relatório de visita técnica para o produtor.\n${REGRAS_()}\n${FORMATO}`,
-      `Fazenda: ${s.fazenda || "?"}\nProdutor: ${s.produtor || "?"}\nData da visita: ${brDate(s.data)}\n${talhoesTxt(f)}\n\nFalas gravadas, agrupadas pelo talhão em que ele estava (o GPS pode errar; se a fala citar outro talhão, vale o que ele falou):\n\n${falas(s)}`);
+      `Fazenda: ${s.fazenda || "?"}\nProdutor: ${s.produtor || "?"}\nData da visita: ${brDate(s.data)}\n${talhoesTxt(f)}\n\nFalas gravadas, em ordem de horário, cada uma com seu código (se a fala citar um talhão, vale o que ele falou):\n\n${falas(s)}`);
     const V = montarVisita(s, J, s.visit && VIS.some(v => v.id === s.visit) ? s.visit : null);
     await DB.put("v", V.id, V); s.visit = V.id; await saveSes(); await loadVis();
     gpsStop(); cur = V; SS = null; view = "edit"; render(); scrollTo(0, 0); toast("Relatório montado. Confira e gere os arquivos.");
