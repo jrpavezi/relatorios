@@ -611,8 +611,9 @@ function monitFarms() {
 let FAZ = [];
 async function loadFarms() {
   let own = []; try { own = (await DB.get("k", "farms")) || [] } catch (e) { }
-  const mon = (await monitFarms()).map(f => ({ f: f.f, t: (f.t || []).map(t => ({ n: t.n, t: t.t, ha: t.ha })), mon: 1 }));
-  FAZ = own.concat(mon.filter(m => !own.some(o => o.f.toLowerCase() === m.f.toLowerCase())));
+  let esc_ = []; try { esc_ = (await DB.get("k", "monOcultas")) || [] } catch (e) { }
+  const mon = (await monitFarms()).map(f => ({ f: f.f, t: (f.t || []).map(t => ({ n: t.n, t: t.t, ha: t.ha, r: t.r })), mon: 1 }));
+  FAZ = own.concat(mon.filter(m => !own.some(o => o.f.toLowerCase() === m.f.toLowerCase()) && !esc_.includes(m.f.toLowerCase())));
 }
 const farmOf = name => FAZ.find(f => f.f.trim().toLowerCase() === String(name || "").trim().toLowerCase());
 
@@ -651,10 +652,67 @@ async function readKml(file) {
 }
 $("kmzIn").addEventListener("change", async e => {
   const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return; toast("Lendo o arquivo…");
-  try { const farm = kmlToFarm(await readKml(f), f.name); let own = (await DB.get("k", "farms")) || []; own = own.filter(x => x.f.toLowerCase() !== farm.f.toLowerCase()); own.push(farm); await DB.put("k", "farms", own); await loadFarms(); render();
-    toast(`Fazenda ${farm.f}: ${farm.t.length} talhões, ${fmtN(farm.t.reduce((a, t) => a + t.ha, 0), 1)} ha`) }
+  try { const farm0 = kmlToFarm(await readKml(f), f.name);
+    farmSheet(farm0, "novo", async farm => { let own = (await DB.get("k", "farms")) || []; own = own.filter(x => x.f.toLowerCase() !== farm.f.toLowerCase()); own.push(farm); await DB.put("k", "farms", own); await loadFarms(); render();
+      toast(`${/^fazenda/i.test(farm.f) ? "" : "Fazenda "}${farm.f}: ${farm.t.length} talhões, ${fmtN(farm.t.reduce((a, t) => a + t.ha, 0), 1)} ha`) }) }
   catch (x) { toast(String(x && x.message).includes("descompactar") ? "Este celular não abre KMZ. Exporte como KML." : "Não consegui ler esse arquivo. Use KMZ ou KML com os polígonos dos talhões.") }
 });
+
+/* ---------- conferir e alterar nomes da fazenda e dos talhões; exportar KMZ ---------- */
+const normTL = n => String(n || "").trim().replace(/\s+/g, " ").replace(/^TL\s*/i, "TL ");
+const tOf = n => n.startsWith("TL ") ? n.slice(3) : n;
+function farmSheet(orig, modo, onOk, draft) {
+  const F = draft || orig;
+  $("sheetIn").innerHTML = `<h3>${modo === "novo" ? "Conferir a fazenda" : "Alterar nomes"}</h3>
+    <p class="note">${modo === "novo" ? "Quer alterar o nome da fazenda ou de algum talhão? Mude aqui. Se estiver tudo certo, só toque em Confirmar." : "Mude o nome da fazenda ou dos talhões e toque em Salvar."}</p>
+    <label class="f">Nome da fazenda</label><input class="t" id="fzNome" value="${esc(F.f)}" autocomplete="off">
+    <label class="f" style="margin-top:10px">Talhões</label>
+    <div style="max-height:46vh;overflow:auto">${F.t.map((t, j) => `<div class="frow"><input class="t" data-tn="${j}" value="${esc(t.n)}" autocomplete="off" style="flex:1"><small style="min-width:64px;text-align:right">${fmtN(t.ha, 1)} ha</small></div>`).join("")}</div>
+    <p class="note" id="fzErr" style="color:var(--red)"></p>
+    <div class="row" style="margin-top:8px"><button class="btn" id="fzN">Cancelar</button><button class="btn pri" id="fzS">${modo === "novo" ? "Confirmar" : "Salvar"}</button></div>`;
+  $("sheet").hidden = false; $("fzN").onclick = () => $("sheet").hidden = true;
+  $("fzS").onclick = () => {
+    const nf = $("fzNome").value.trim().replace(/\s+/g, " "), nomes = [...document.querySelectorAll("[data-tn]")].map(i => normTL(i.value)), err = m => $("fzErr").textContent = m;
+    if (!nf) return err("Digite o nome da fazenda.");
+    if (nomes.some(n => !n)) return err("Todo talhão precisa de um nome.");
+    const low = nomes.map(n => n.toLowerCase()), rep = nomes.find((n, j) => low.indexOf(n.toLowerCase()) !== j); if (rep) return err(`O nome ${rep} aparece mais de uma vez.`);
+    if (nf.toLowerCase() !== orig.f.toLowerCase() && FAZ.some(x => x !== FAZ.find(y => y.f === orig.f) && x.f.toLowerCase() === nf.toLowerCase())) return err(`Já existe uma fazenda chamada ${nf}.`);
+    const novo = { ...orig, f: nf, t: orig.t.map((t, j) => ({ ...t, n: nomes[j], t: tOf(nomes[j]) })) }; delete novo.mon;
+    const mud = []; if (nf !== orig.f) mud.push(`Fazenda: <b>${esc(orig.f)}</b> → <b>${esc(nf)}</b>`);
+    orig.t.forEach((t, j) => { if (nomes[j] !== t.n) mud.push(`<b>${esc(t.n)}</b> → <b>${esc(nomes[j])}</b>`) });
+    if (!mud.length) { $("sheet").hidden = true; return modo === "novo" ? onOk(novo, null) : toast("Nada foi alterado.") }
+    $("sheetIn").innerHTML = `<h3>Confirmar a alteração?</h3><p>${mud.join("<br>")}</p><p class="note">O novo nome também vai para os relatórios e caminhamentos desta fazenda que estão no celular.</p>
+      <div class="row"><button class="btn" id="fzV">Voltar</button><button class="btn pri" id="fzOk">Sim, alterar</button></div>`;
+    $("fzV").onclick = () => farmSheet(orig, modo, onOk, novo);
+    $("fzOk").onclick = () => { $("sheet").hidden = true; onOk(novo, { f0: orig.f, f1: nf, t: Object.fromEntries(orig.t.map((t, j) => [t.t, tOf(nomes[j])]).filter(([a, b]) => a !== b)) }) };
+  };
+}
+async function renomearRefs(M) {
+  const isF = x => String(x || "").trim().toLowerCase() === M.f0.trim().toLowerCase(), mt = x => (x in M.t ? M.t[x] : x);
+  for (const v of VIS) { if (v.stub || !isF(v.fazenda)) continue; v.fazenda = M.f1;
+    v.blocos.forEach(B => B.itens.forEach(it => { if (it.t === "apl" && it.pl && it.pl.talhoes) it.pl.talhoes = it.pl.talhoes.map(mt) })); v.upd = Date.now(); await DB.put("v", v.id, v).catch(() => { }) }
+  for (const s of SES) { if (!isF(s.fazenda)) continue; s.fazenda = M.f1; s.tal = mt(s.tal); s.recs.forEach(r => r.tal = mt(r.tal)); s.fotos.forEach(f => f.tal = mt(f.tal)); await DB.put("s", s.id, s).catch(() => { }) }
+}
+async function editarFazenda(k) {
+  const orig = FAZ[k]; if (!orig) return;
+  farmSheet(orig, "editar", async (novo, M) => {
+    let own = (await DB.get("k", "farms")) || []; own = own.filter(x => x.f.toLowerCase() !== orig.f.toLowerCase() && x.f.toLowerCase() !== novo.f.toLowerCase()); own.push(novo); await DB.put("k", "farms", own);
+    if (orig.mon) { let oc = (await DB.get("k", "monOcultas")) || []; if (!oc.includes(orig.f.toLowerCase())) oc.push(orig.f.toLowerCase()); await DB.put("k", "monOcultas", oc) }
+    if (M) await renomearRefs(M);
+    await loadFarms(); await loadVis(); if (cur) cur = VIS.find(v => v.id === cur.id) || cur; render(); toast("Nomes alterados. Use o botão KMZ para salvar o arquivo com os nomes novos.");
+  });
+}
+function farmKml(f) {
+  const x = s => String(s).replace(/[<&>"]/g, c => ({ "<": "&lt;", "&": "&amp;", ">": "&gt;", '"': "&quot;" }[c]));
+  const pm = f.t.filter(t => t.r && t.r.length >= 3).map(t => { const r = t.r.slice(), a = r[0], b = r[r.length - 1]; if (a[0] !== b[0] || a[1] !== b[1]) r.push(a);
+    return `<Placemark><name>${x(t.n)}</name><styleUrl>#tl</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>${r.map(v => v[0] + "," + v[1] + ",0").join(" ")}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>` }).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(f.f)}</name><Style id="tl"><LineStyle><color>ff00ffff</color><width>2</width></LineStyle><PolyStyle><color>4000b050</color></PolyStyle></Style><Folder><name>${x(f.f)}</name>\n${pm}\n</Folder></Document></kml>`;
+}
+async function exportarKmz(k) {
+  const f = FAZ[k]; if (!f) return; if (!f.t.some(t => t.r && t.r.length >= 3)) return toast("Esta fazenda não tem os contornos dos talhões guardados. Importe o KMZ de novo para poder exportar.");
+  const bytes = zip([{ name: "doc.kml", data: farmKml(f) }]);
+  await deliver([{ name: clean(f.f) + ".kmz", blob: new Blob([bytes], { type: "application/vnd.google-earth.kmz" }) }]);
+}
 
 /* ---------- visitas ---------- */
 let VIS = [], cur = null, view = "home";
@@ -713,7 +771,7 @@ function renderHome() {
   ${VIS.some(v => v.cloud && v.cloud.st === "pend") ? `<p class="note">☁ ${VIS.filter(v => v.cloud && v.cloud.st === "pend").length} relatório(s) esperando internet para ir ao Drive.</p>` : ""}
   ${VIS.length ? VIS.map(v => `<div class="vrow"><button class="go" data-a="abrir" data-id="${v.id}"><b>${esc(v.fazenda || "Sem fazenda")}${v.produtor ? " · " + esc(v.produtor) : ""}</b><small>${brDate(v.data)} · ${esc((consOf(v.cons) || {}).nome || "")} · ${v.stub ? "☁ só na nuvem" : v.cloud && v.cloud.st === "ok" ? "☁ salvo no Drive" : v.cloud && v.cloud.st === "pend" ? "aguardando envio" : v.blocos.length + " seções"}</small></button>${v.stub ? "" : `<button class="x" style="color:var(--g)" data-a="dup" data-id="${v.id}" title="Usar como base">Copiar</button>`}<button class="x" data-a="apagar" data-id="${v.id}">Apagar</button></div>`).join("") : `<p class="note">Nenhuma visita ainda. Toque em “Nova visita”. Tudo fica guardado no celular, mesmo sem internet.</p>`}
   <h2>Fazendas e talhões</h2>
-  <div class="card">${FAZ.length ? FAZ.map((f, k) => `<div class="frow"><span><b>${esc(f.f)}</b><small>${f.t.length} talhões · ${fmtN(f.t.reduce((a, t) => a + t.ha, 0), 1)} ha${f.mon ? " · do app de monitoramento" : ""}</small></span>${f.mon ? "" : `<button class="x" data-a="delf" data-k="${k}">Remover</button>`}</div>`).join("") : `<p class="note">Nenhuma fazenda ainda. Importe o KMZ ou KML da fazenda uma vez: as áreas dos talhões ficam guardadas para a safra toda.</p>`}
+  <div class="card">${FAZ.length ? FAZ.map((f, k) => `<div class="frow"><span><b>${esc(f.f)}</b><small>${f.t.length} talhões · ${fmtN(f.t.reduce((a, t) => a + t.ha, 0), 1)} ha${f.mon ? " · do app de monitoramento" : ""}</small></span><button class="chip" data-a="renf" data-k="${k}">Nomes</button>${f.t.some(t => t.r) ? `<button class="chip" data-a="kmzf" data-k="${k}">KMZ</button>` : ""}${f.mon ? "" : `<button class="x" data-a="delf" data-k="${k}">Remover</button>`}</div>`).join("") : `<p class="note">Nenhuma fazenda ainda. Importe o KMZ ou KML da fazenda uma vez: as áreas dos talhões ficam guardadas para a safra toda.</p>`}
   <label class="btn" for="kmzIn" style="margin-top:8px">Importar fazenda (KMZ ou KML)</label></div>
   <h2>Mais</h2>
   <div class="stack"><button class="btn" data-a="ant">☁ Relatórios anteriores</button><button class="btn" data-a="cfg">Configurações e consultor</button><button class="btn" data-a="exemplo">Abrir exemplo (Santa Délia 25/11)</button></div>
@@ -833,6 +891,8 @@ document.addEventListener("click", async e => {
     case "apagar": ask("Apagar esta visita e as fotos dela deste celular?", async () => { const v = VIS.find(x => x.id === t.dataset.id); if (!v.ses) v.blocos.forEach(B => B.itens.forEach(it => (it.ids || []).forEach(id => DB.del("f", id).catch(() => { })))); await DB.del("v", v.id); await loadVis(); render() }); break;
     case "exemplo": cur = clone(EXEMPLO); cur.id = uid(); cur.cons = CFG.who; cur.upd = Date.now(); cur.blocos.forEach(B => B.itens.forEach(it => { if (it.t === "fot") it.legs = {} })); await save(true); await loadVis(); view = "edit"; render(); scrollTo(0, 0); break;
     case "delf": ask("Remover esta fazenda do app?", async () => { const f = FAZ[k]; let own = (await DB.get("k", "farms")) || []; own = own.filter(x => x.f !== f.f); await DB.put("k", "farms", own); await loadFarms(); render() }); break;
+    case "renf": editarFazenda(k); break;
+    case "kmzf": exportarKmz(k); break;
     case "cfg": view = "cfg"; render(); scrollTo(0, 0); break;
     case "usar": CFG.who = CFG.cons[k].id; saveCfg(); render(); break;
     case "addcons": CFG.cons.push({ id: uid(), nome: "Novo consultor", cargo: "Consultor Agronômico", logo: "assessoria" }); saveCfg(); render(); break;
@@ -922,6 +982,7 @@ const podeIA = () => !!((CFG.kOpenai || nuvemOk()) && (CFG.kClaude || nuvemOk())
 let SES = [], SS = null, REC = null, GPS = { watch: null, pos: null, auto: true }, WL = null;
 async function loadSes() { try { SES = (await DB.all("s")) || [] } catch (e) { SES = [] } SES.sort((a, b) => (b.upd || 0) - (a.upd || 0)) }
 const saveSes = () => { if (!SS) return Promise.resolve(); SS.upd = Date.now(); return DB.put("s", SS.id, SS).catch(() => toast("Não foi possível salvar no celular.")) };
+const talL = x => String(x || "").split(/\s*,\s*/).filter(Boolean), rotTal = x => { const L = talL(x); return !L.length ? "Geral (fazenda toda)" : L.length > 1 ? "Talhões " + L.join(", ") : "Talhão " + L[0] };
 const novaSessao = () => ({ id: uid(), cons: CFG.who, fazenda: "", produtor: "", data: hoje(), tal: "", recs: [], fotos: [], upd: Date.now() });
 
 /* talhão pelo GPS (polígonos guardados ao importar o KMZ) */
@@ -964,9 +1025,9 @@ function renderCamHead(force) {
   const el = $("camHead"); if (!el || !SS) return; const f = farmOf(SS.fazenda), g = GPS.pos ? talhaoGps() : null;
   const ae = document.activeElement; if (!force && ae && el.contains(ae) && ae.tagName === "INPUT") return;
   const sig = [SS.fazenda, SS.tal, !!REC, GPS.auto, !!GPS.pos, g].join("|"); if (!force && sig === headSig && el.firstChild) return; headSig = sig;
-  el.innerHTML = `<div class="tal"><small>${REC ? "Gravando para o talhão" : "Talhão atual"}</small><b>${esc(SS.tal || "Geral (sem talhão)")}</b>
+  el.innerHTML = `<div class="tal"><small>${REC ? "Gravando para" : "Gravação vai para"}</small><b>${esc(rotTal(SS.tal))}</b>
     <small>${GPS.pos ? (GPS.auto ? (g ? "pelo GPS" : g === "" ? "GPS: fora dos talhões" : "GPS ligado") : "escolhido à mão · toque em GPS para voltar") : "aguardando GPS…"}</small></div>
-    ${f ? `<div class="chips">${[`<button class="chip ${GPS.auto ? "on" : ""}" data-a="cgps">GPS</button>`, `<button class="chip ${!SS.tal ? "on" : ""}" data-a="ctal" data-t="">Geral</button>`].concat(f.t.map(t => `<button class="chip ${SS.tal === t.t ? "on" : ""}" data-a="ctal" data-t="${esc(t.t)}">${esc(t.t)}</button>`)).join("")}</div>` : `<p class="note">Escolha a fazenda acima (importada pelo KMZ) para o app achar o talhão pelo GPS.</p>`}
+    ${f ? `<div class="chips">${[`<button class="chip ${GPS.auto ? "on" : ""}" data-a="cgps">GPS</button>`, `<button class="chip ${!SS.tal ? "on" : ""}" data-a="ctal" data-t="">Geral (fazenda toda)</button>`].concat(f.t.map(t => `<button class="chip ${talL(SS.tal).includes(t.t) ? "on" : ""}" data-a="ctal" data-t="${esc(t.t)}">${esc(t.t)}</button>`)).join("")}</div><p class="note" style="margin:4px 0 0">Para a mesma recomendação em vários talhões, toque em mais de um.</p>` : `<p class="note">Escolha a fazenda acima (importada pelo KMZ) para o app achar o talhão pelo GPS.</p>`}
     <div class="row" style="margin-top:8px"><input class="t" id="talMan" placeholder="Ou digite o talhão (ex.: 01, 02, área nova)" value="${esc(GPS.auto ? "" : SS.tal)}" autocomplete="off" enterkeyhint="done"></div>
     <button class="recb ${REC ? "on" : ""}" data-a="rec" aria-label="${REC ? "Parar gravação" : "Gravar"}"><span>${REC ? "■" : "●"}</span><small>${REC ? `<i id="recT">0:00</i> toque para parar` : "Toque para gravar"}</small></button>
     <button class="btn" data-a="cfoto" style="margin-top:10px">📷 Foto deste talhão</button>`;
@@ -981,7 +1042,7 @@ async function renderCam() {
   <div class="g2"><div><label class="f">Data</label><input class="t" type="date" id="cData" value="${esc(s.data)}"></div><div><label class="f">Consultor</label><select class="t" id="cCons">${CFG.cons.map(c => `<option value="${c.id}" ${c.id === s.cons ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></div></div></div>
   <div class="card" id="camHead"></div>
   <h2>Gravações (${s.recs.length})</h2>
-  ${Object.keys(byT).length || s.fotos.length ? [...new Set(Object.keys(byT).concat(s.fotos.map(f => f.tal || "")))].sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true })).map(t => `<div class="card"><b style="color:#2e74b5">${esc(t ? "Talhão " + t : "Geral")}</b>
+  ${Object.keys(byT).length || s.fotos.length ? [...new Set(Object.keys(byT).concat(s.fotos.map(f => f.tal || "")))].sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true })).map(t => `<div class="card"><b style="color:#2e74b5">${esc(t ? rotTal(t) : "Geral")}</b>
     ${(byT[t] || []).map(([r, k]) => `<div class="it"><div class="ih"><b>${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${Math.floor(r.dur / 60)}:${String(r.dur % 60).padStart(2, "0")}</b><button class="mini r" data-a="drec" data-k="${k}" aria-label="Apagar áudio">✕</button></div>
       <audio controls preload="none" data-au="${r.id}" style="width:100%"></audio>
       ${r.tx ? `<textarea class="t" data-tx="${k}" style="margin-top:6px">${esc(r.tx)}</textarea>` : `<p class="note">Ainda não transcrito.</p>`}</div>`).join("")}
@@ -1002,7 +1063,7 @@ async function renderCam() {
   document.querySelectorAll("#main [data-img]").forEach(async im => { im.src = await photoUrl(im.dataset.img) });
   document.querySelectorAll("[data-tx]").forEach(t => t.addEventListener("input", () => { s.recs[+t.dataset.tx].tx = t.value; saveSes() }));
 }
-document.addEventListener("input", e => { if (e.target.id === "talMan" && SS) { SS.tal = e.target.value.trim(); GPS.auto = false; saveSes(); const b = document.querySelector("#camHead .tal b"); if (b) b.textContent = SS.tal || "Geral (sem talhão)" } });
+document.addEventListener("input", e => { if (e.target.id === "talMan" && SS) { SS.tal = e.target.value.trim(); GPS.auto = false; saveSes(); const b = document.querySelector("#camHead .tal b"); if (b) b.textContent = rotTal(SS.tal) } });
 document.addEventListener("change", e => { if (e.target.id === "talMan" && SS) { e.target.blur(); renderCamHead(true) } });
 document.addEventListener("keydown", e => { if (e.target.id === "talMan" && e.key === "Enter") e.target.blur() });
 const camFoto = document.createElement("input"); camFoto.type = "file"; camFoto.accept = "image/*"; camFoto.capture = "environment"; camFoto.hidden = true; document.body.appendChild(camFoto);
@@ -1015,7 +1076,9 @@ document.addEventListener("click", async e => {
   else if (a === "dcam") ask("Apagar este caminhamento com os áudios e fotos?", async () => { const s = SES.find(x => x.id === t.dataset.id); s.recs.forEach(r => DB.del("f", r.id).catch(() => { })); s.fotos.forEach(f => DB.del("f", f.id).catch(() => { })); await DB.del("s", s.id); await loadSes(); render() });
   else if (!SS || view !== "cam") return;
   else if (a === "rec") { if (REC) await recStop(); else await recStart() }
-  else if (a === "ctal") { if (REC) return toast("Pare a gravação antes de trocar de talhão."); SS.tal = t.dataset.t; GPS.auto = false; saveSes(); renderCamHead() }
+  else if (a === "ctal") { if (REC) return toast("Pare a gravação antes de trocar de talhão."); const v = t.dataset.t;
+    if (!v) SS.tal = ""; else if (GPS.auto) SS.tal = v; else { let L = talL(SS.tal); L = L.includes(v) ? L.filter(x => x !== v) : L.concat(v); SS.tal = L.sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true })).join(", ") }
+    GPS.auto = false; saveSes(); renderCamHead(true) }
   else if (a === "cgps") { GPS.auto = true; const g = talhaoGps(); if (g) SS.tal = g; saveSes(); renderCamHead() }
   else if (a === "cfoto") camFoto.click();
   else if (a === "drec") ask("Apagar este áudio?", async () => { const [r] = SS.recs.splice(+t.dataset.k, 1); DB.del("f", r.id).catch(() => { }); await saveSes(); renderCam() });
@@ -1049,6 +1112,7 @@ const REGRAS_ = () => `Regras do relatório da Apoio:
 - Seja conciso: textos curtos e objetivos. Use apóstrofo em vez de aspas dentro dos textos.
 - Escreva em português formal de relatório técnico, frases curtas, sem repetir o que foi falado à toa, sem perder nenhuma informação técnica (pragas, plantas daninhas, estádio, umidade, população, falhas, orientações). Corrija erros evidentes de transcrição.
 - Agrupe talhões que receberam exatamente o mesmo manejo numa seção só (título "Talhões 09 e 10"). Cada seção tem "talhoes": lista dos talhões dela (como o usuário chama, ex. "09"), e "falas": lista dos códigos [F1], [F2]... das falas usadas nela (sem colchetes). O talhão de cada fala é o que a FALA diz; o "app marcava talhão" pode estar errado.
+- Quando a fala diz "app marcava talhão 01, 02, 05" (vários), a recomendação vale para todos esses talhões juntos, numa seção só, salvo se a fala disser outra coisa. Quando a fala não tem talhão marcado, é recomendação geral da fazenda.
 - A primeira seção pode ser geral (ex.: "Cultivares" ou "Observações gerais") com o que não é de um talhão; se não houver nada geral, não crie.`;
 const FORMATO = `Responda SOMENTE com um JSON válido, sem texto antes ou depois, neste formato:
 {"produtor":"","blocos":[{"titulo":"Talhões 09 e 10","talhoes":["09","10"],"falas":["F1","F2"],"itens":[
