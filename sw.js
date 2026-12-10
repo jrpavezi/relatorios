@@ -1,5 +1,5 @@
 /* guarda o app no celular para abrir sem internet */
-const C = "apoio-relatorios-v9";
+const C = "apoio-relatorios-v11";
 const ARQ = ["./", "index.html", "manifest.json", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(C).then(c => c.addAll(ARQ)).then(() => self.skipWaiting())) });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())) });
