@@ -1005,12 +1005,14 @@ async function recStart() {
   REC = { mr, st, parts, t0: Date.now(), tal: SS.tal || "", gps: GPS.pos ? [GPS.pos.latitude, GPS.pos.longitude] : null, done: null };
   REC.done = new Promise(res => mr.onstop = res);
   mr.start(1000);
+  REC.avisa = setTimeout(() => { if (REC && REC.mr === mr) { toast("Ainda gravando… a gravação para sozinha em 1 minuto."); try { navigator.vibrate && navigator.vibrate([200, 100, 200]) } catch (e) { } } }, 240000);
+  REC.lim = setTimeout(async () => { if (REC && REC.mr === mr) { await recStop(); toast("Gravação parada sozinha com 5 minutos. Se precisar, grave de novo."); try { navigator.vibrate && navigator.vibrate(400) } catch (e) { } } }, 300000);
   try { if (navigator.wakeLock) WL = await navigator.wakeLock.request("screen") } catch (e) { }
   renderCamHead(); tick();
 }
 function tick() { if (!REC) return; const el = $("recT"); if (el) { const s = Math.round((Date.now() - REC.t0) / 1000); el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` } setTimeout(tick, 500) }
 async function recStop() {
-  const R = REC; if (!R) return; REC = null;
+  const R = REC; if (!R) return; REC = null; clearTimeout(R.avisa); clearTimeout(R.lim);
   try { R.mr.stop() } catch (e) { } await R.done; R.st.getTracks().forEach(t => t.stop()); try { WL && WL.release() } catch (e) { } WL = null;
   const type = R.mr.mimeType || (R.parts[0] && R.parts[0].type) || "audio/webm", blob = new Blob(R.parts, { type }), dur = Math.round((Date.now() - R.t0) / 1000);
   if (dur < 1 || !blob.size) { renderCam(); return toast("Gravação muito curta.") }
@@ -1043,9 +1045,9 @@ async function renderCam() {
   <div class="card" id="camHead"></div>
   <h2>Gravações (${s.recs.length})</h2>
   ${Object.keys(byT).length || s.fotos.length ? [...new Set(Object.keys(byT).concat(s.fotos.map(f => f.tal || "")))].sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true })).map(t => `<div class="card"><b style="color:#2e74b5">${esc(t ? rotTal(t) : "Geral")}</b>
-    ${(byT[t] || []).map(([r, k]) => `<div class="it"><div class="ih"><b>${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${Math.floor(r.dur / 60)}:${String(r.dur % 60).padStart(2, "0")}</b><button class="mini r" data-a="drec" data-k="${k}" aria-label="Apagar áudio">✕</button></div>
+    ${(byT[t] || []).map(([r, k]) => `<div class="it"><div class="ih"><b>${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${Math.floor(r.dur / 60)}:${String(r.dur % 60).padStart(2, "0")}${r.dur > 240 && !(r.tx && r.tx.trim()) ? ' <small style="color:var(--red)">longo</small>' : ""}</b><span style="display:flex;gap:6px;margin-left:auto"><button class="mini" data-a="rerec" data-k="${k}" style="padding:0 10px">🎙 Regravar</button><button class="mini r" data-a="drec" data-k="${k}" style="padding:0 10px">🗑 Apagar</button></span></div>
       <audio controls preload="none" data-au="${r.id}" style="width:100%"></audio>
-      ${r.tx ? `<textarea class="t" data-tx="${k}" style="margin-top:6px">${esc(r.tx)}</textarea>` : `<p class="note">Ainda não transcrito.</p>`}</div>`).join("")}
+      ${r.tx ? `<textarea class="t" data-tx="${k}" style="margin-top:6px">${esc(r.tx)}</textarea>` : `<p class="note">${r.erro ? `<span style="color:var(--red)">Não transcreveu: ${esc(r.erro)}</span>` : "Ainda não transcrito."}</p>`}</div>`).join("")}
     ${fotosOf(t).length ? `<div class="ph">${fotosOf(t).map(f => `<figure><img data-img="${f.id}" alt=""><button data-a="dfoto" data-id="${f.id}" aria-label="Apagar foto">✕</button></figure>`).join("")}</div>` : ""}</div>`).join("") : `<p class="note">Nenhuma gravação ainda. Escolha o talhão (ou deixe o GPS achar) e toque no botão vermelho. Fale à vontade, como se estivesse conversando: “talhão 09, muita buva, aplicar glufosinato 800 gramas…”.</p>`}
   <h2>Montar o relatório</h2>
   <div class="card stack">
@@ -1081,7 +1083,8 @@ document.addEventListener("click", async e => {
     GPS.auto = false; saveSes(); renderCamHead(true) }
   else if (a === "cgps") { GPS.auto = true; const g = talhaoGps(); if (g) SS.tal = g; saveSes(); renderCamHead() }
   else if (a === "cfoto") camFoto.click();
-  else if (a === "drec") ask("Apagar este áudio?", async () => { const [r] = SS.recs.splice(+t.dataset.k, 1); DB.del("f", r.id).catch(() => { }); await saveSes(); renderCam() });
+  else if (a === "drec") { if (REC) return toast("Pare a gravação primeiro."); ask("Apagar este áudio? Ele some de vez.", async () => { const [r] = SS.recs.splice(+t.dataset.k, 1); DB.del("f", r.id).catch(() => { }); await saveSes(); renderCam(); toast("Áudio apagado.") }) }
+  else if (a === "rerec") { if (REC) return toast("Pare a gravação primeiro."); const r0 = SS.recs[+t.dataset.k]; ask(`Apagar este áudio e gravar outro no lugar${r0.tal ? " (" + rotTal(r0.tal) + ")" : ""}?`, async () => { const [r] = SS.recs.splice(+t.dataset.k, 1); DB.del("f", r.id).catch(() => { }); SS.tal = r.tal || ""; GPS.auto = false; await saveSes(); renderCam(); renderCamHead(true); scrollTo(0, 0); await recStart(); toast("Gravando de novo. Toque no botão vermelho para parar.") }) }
   else if (a === "dfoto") { SS.fotos = SS.fotos.filter(f => f.id !== t.dataset.id); await saveSes(); renderCam() }
   else if (a === "montar") montar();
   else if (a === "copiar") copiarClaude();
@@ -1147,7 +1150,7 @@ async function claude(system, user) {
     return lerJSON(t2);
   }
 }
-function falas(s) { return s.recs.map((r, k) => r.tx ? `[F${k + 1}] (${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${r.tal ? ", app marcava talhão " + r.tal : ""}) ${r.tx.trim()}` : "").filter(Boolean).join("\n") }
+function falas(s) { return s.recs.map((r, k) => r.tx && r.tx.trim() ? `[F${k + 1}] (${new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${r.tal ? ", app marcava talhão " + r.tal : ""}) ${r.tx.trim()}` : "").filter(Boolean).join("\n") }
 /* hora da foto: gravada na foto ou tirada do próprio código dela */
 function fotoTs(ph) { if (ph.ts) return ph.ts; const n = parseInt(String(ph.id).replace(/^ph_/, "").slice(0, 8), 36); return isFinite(n) ? n : 0 }
 /* fala mais próxima no tempo (a que estava sendo gravada, ou a mais perto antes/depois) */
@@ -1177,8 +1180,19 @@ async function montar() {
   const s = SS; if (!navigator.onLine) return toast("Sem internet agora. Os áudios ficam guardados; tente quando tiver sinal.");
   if (!podeIA()) { toast("Ligue o app ao Drive em Configurações para transcrever (ou use “Copiar texto para o Claude”)."); return }
   try {
+    const falhas = [];
     for (let k = 0; k < s.recs.length; k++) { const r = s.recs[k]; if (r.tx) continue; prog(`Transcrevendo áudio ${k + 1} de ${s.recs.length}…`);
-      const a = await DB.get("f", r.id); if (!a) continue; r.tx = await transcrever(a.blob, r.type || a.type); await saveSes() }
+      const a = await DB.get("f", r.id); if (!a) continue;
+      let ok = false, msg = "";
+      for (let tent = 0; tent < 2 && !ok; tent++) { try { r.tx = (await transcrever(a.blob, r.type || a.type)) || " "; ok = true } catch (e) { msg = e && e.message ? e.message : "erro"; if (tent === 0) { prog(`Áudio ${k + 1}: tentando de novo…`); await new Promise(z => setTimeout(z, 2500)) } } }
+      if (ok) { delete r.erro; await saveSes() } else { r.erro = msg; falhas.push({ k, r, msg }); await saveSes() } }
+    if (falhas.length) { prog(""); renderCam();
+      const seguir = await new Promise(res => { const hora = r => new Date(r.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        $("sheetIn").innerHTML = `<h3>${falhas.length} áudio(s) não transcreveram</h3><p>${falhas.map(f => `• Áudio das <b>${hora(f.r)}</b> (${Math.floor((f.r.dur || 0) / 60)}:${String((f.r.dur || 0) % 60).padStart(2, "0")}${f.r.tal ? ", " + esc(rotTal(f.r.tal)) : ""}): ${esc(f.msg)}`).join("<br>")}</p>
+          <p class="note">Os outros já foram transcritos e ficaram salvos. Você pode montar o relatório sem esses áudios, ou tentar de novo depois (com internet melhor). Se o erro continuar, mande um print desta tela para o José.</p>
+          <div class="row"><button class="btn" id="fNao">Tentar depois</button><button class="btn pri" id="fSim">Montar sem eles</button></div>`;
+        $("sheet").hidden = false; $("fNao").onclick = () => { $("sheet").hidden = true; res(false) }; $("fSim").onclick = () => { $("sheet").hidden = true; res(true) } });
+      if (!seguir) return; if (!s.recs.some(r => r.tx && r.tx.trim())) return toast("Nenhum áudio foi transcrito ainda.") }
     prog("O Claude está montando o relatório… (leva uns segundos)");
     const f = farmOf(s.fazenda);
     const J = await claude(`Você é o assistente do consultor agronômico ${consOf(s.cons).nome}, da ${EMPRESA[consOf(s.cons).logo]}. Você recebe as falas gravadas por ele durante o caminhamento nos talhões e monta o relatório de visita técnica para o produtor.\n${REGRAS_()}\n${FORMATO}`,
@@ -1225,7 +1239,7 @@ const nuvemOk = () => !!(CFG.cloudUrl && CFG.cloudCode);
 function b64(u) { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s) }
 async function cloud(acao, extra) {
   const r = await fetch(CFG.cloudUrl.replace(/\s+/g, ""), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ acao, codigo: (CFG.cloudCode || "").replace(/\s+/g, "").toUpperCase() }, extra || {})) });
-  let j; try { j = await r.json() } catch (e) { throw new Error("o Drive não respondeu direito (confira o endereço)") }
+  let j; try { j = await r.json() } catch (e) { throw new Error(r.status >= 500 || r.status === 0 ? "o porteiro do Drive demorou ou caiu (áudio muito longo ou internet fraca)" : "o Drive não respondeu direito (HTTP " + r.status + ")") }
   if (!j.ok) throw new Error(j.erro || "erro no Drive"); return j;
 }
 const pastaDe = v => `${v.data || "sem-data"}_${String(v.id).slice(-5)}`;
